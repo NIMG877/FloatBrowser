@@ -6,8 +6,8 @@ public static class AppDefaults
 {
     public const string DataFolderName = "FloatingGuideBrowser";
     public const string HomeUrl = "https://www.bilibili.com";
-    public const double WindowWidth = 662.6666666666666;
-    public const double WindowHeight = 406.66666666666663;
+    public const double WindowWidth = 526;
+    public const double WindowHeight = 330;
     public const double MinimumWindowWidth = 320;
     public const double MinimumWindowHeight = 180;
     public const double SeekSeconds = 2;
@@ -19,7 +19,7 @@ public static class AppDefaults
     public const double MaximumAutoRetractDelaySeconds = 300;
     public const double RetractedWindowOpacity = 0.25;
     public const double RetractedVisibleWidth = 28;
-    public const double WindowTransitionDurationMilliseconds = 260;
+    public const double WindowTransitionDurationSeconds = 0.26;
 
     public static readonly CornerRadius WindowCornerRadius = new(8);
 

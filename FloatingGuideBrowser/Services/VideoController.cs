@@ -23,11 +23,26 @@ public sealed record VideoStatus(
 
 public sealed class VideoController(IWebView2 webView)
 {
+    // Prepended to every injected script so all commands agree on how the active
+    // video is chosen: the largest visible area wins, unless the caller's bonus
+    // condition applies, which dominates the score.
+    private const string VideoSelectionPrelude = """
+        const videos = Array.from(document.querySelectorAll('video'));
+        const videoScore = (video, bonus) => {
+            const rect = video.getBoundingClientRect();
+            const visible = rect.width > 0 && rect.height > 0 &&
+                getComputedStyle(video).visibility !== 'hidden';
+            return (visible ? rect.width * rect.height : 0) + (bonus(video) ? 1000000000 : 0);
+        };
+        const pickBestVideo = bonus => videos.reduce(
+            (best, current) => videoScore(current, bonus) > videoScore(best, bonus) ? current : best);
+        """;
+
     private bool _statusErrorLogged;
 
-    public Task<VideoCommandResult> TogglePlayPauseAsync() => ExecuteAsync("""
+    public Task<VideoCommandResult> TogglePlayPauseAsync() => ExecuteAsync($$"""
         (() => {
-            const videos = Array.from(document.querySelectorAll('video'));
+            {{VideoSelectionPrelude}}
             if (videos.length === 0) return 'NoVideoFound';
 
             const playing = videos.filter(video => !video.paused && !video.ended);
@@ -36,14 +51,9 @@ public sealed class VideoController(IWebView2 webView)
                 return `Success|pause|videos=${playing.length}/${videos.length}`;
             }
 
-            const score = video => {
-                const rect = video.getBoundingClientRect();
-                const visible = rect.width > 0 && rect.height > 0 &&
-                    getComputedStyle(video).visibility !== 'hidden';
-                return (visible ? rect.width * rect.height : 0) +
-                    (video.readyState >= 2 ? 1000000000 : 0);
-            };
-            const video = videos.reduce((best, current) => score(current) > score(best) ? current : best);
+            // Nothing is playing: prefer a video that is already buffered enough to
+            // start immediately.
+            const video = pickBestVideo(v => v.readyState >= 2);
             const index = videos.indexOf(video);
             video.play().catch(error => console.warn('FloatingGuideBrowser play failed', error));
             return video.paused
@@ -69,7 +79,7 @@ public sealed class VideoController(IWebView2 webView)
 
         try
         {
-            var jsonResult = await webView.CoreWebView2.ExecuteScriptAsync("""
+            var jsonResult = await webView.CoreWebView2.ExecuteScriptAsync($$"""
                 (() => {
                     const cleanTitle = value => (value ?? '')
                         .trim()
@@ -78,7 +88,7 @@ public sealed class VideoController(IWebView2 webView)
                     const title = cleanTitle(
                         document.querySelector('h1.video-title, h1.title')?.textContent || document.title) ||
                         '未命名视频';
-                    const videos = Array.from(document.querySelectorAll('video'));
+                    {{VideoSelectionPrelude}}
                     if (videos.length === 0) {
                         return {
                             HasVideo: false,
@@ -91,15 +101,7 @@ public sealed class VideoController(IWebView2 webView)
                         };
                     }
 
-                    const score = video => {
-                        const rect = video.getBoundingClientRect();
-                        const visible = rect.width > 0 && rect.height > 0 &&
-                            getComputedStyle(video).visibility !== 'hidden';
-                        return (visible ? rect.width * rect.height : 0) +
-                            (!video.paused && !video.ended ? 1000000000 : 0);
-                    };
-                    const video = videos.reduce(
-                        (best, current) => score(current) > score(best) ? current : best);
+                    const video = pickBestVideo(v => !v.paused && !v.ended);
 
                     let episode = null;
                     const state = window.__INITIAL_STATE__;
@@ -162,18 +164,10 @@ public sealed class VideoController(IWebView2 webView)
     private Task<VideoCommandResult> AdjustPlaybackRateAsync(int direction) => ExecuteAsync($$"""
         (() => {
             const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
-            const videos = Array.from(document.querySelectorAll('video'));
+            {{VideoSelectionPrelude}}
             if (videos.length === 0) return 'NoVideoFound';
 
-            const score = video => {
-                const rect = video.getBoundingClientRect();
-                const visible = rect.width > 0 && rect.height > 0 &&
-                    getComputedStyle(video).visibility !== 'hidden';
-                return (visible ? rect.width * rect.height : 0) +
-                    (!video.paused && !video.ended ? 1000000000 : 0);
-            };
-            const activeVideo = videos.reduce(
-                (best, current) => score(current) > score(best) ? current : best);
+            const activeVideo = pickBestVideo(v => !v.paused && !v.ended);
             const currentRate = activeVideo.playbackRate;
             let nextRate;
             if ({{direction}} > 0) {
@@ -200,9 +194,11 @@ public sealed class VideoController(IWebView2 webView)
         var value = delta.ToString(CultureInfo.InvariantCulture);
         return ExecuteAsync($$"""
             (() => {
-                const videos = Array.from(document.querySelectorAll('video'));
+                {{VideoSelectionPrelude}}
                 if (videos.length === 0) return 'NoVideoFound';
                 const active = videos.filter(video => !video.paused && !video.ended);
+                // Deliberately not pickBestVideo: with nothing playing, seek falls back
+                // to the physically largest video regardless of visibility.
                 const targets = active.length > 0 ? active : [videos.reduce((best, current) => {
                     const area = video => {
                         const rect = video.getBoundingClientRect();

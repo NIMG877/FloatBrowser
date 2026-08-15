@@ -28,7 +28,6 @@ public partial class MainWindow : Window
     private DateTime? _inactivePausedSinceUtc;
     private bool _isRetracted;
     private double _expandedWindowLeft;
-    private long _windowTransitionVersion;
     private bool _windowTransitionRunning;
     private double _windowTransitionTargetLeft;
     private double _windowTransitionTargetOpacity;
@@ -446,11 +445,7 @@ public partial class MainWindow : Window
 
             FloatingTitleText.Text = status.Title;
             FloatingTitleText.ToolTip = status.Title;
-            FloatingEpisodeText.Text = status.Episode ?? string.Empty;
-            FloatingEpisodeText.ToolTip = status.Episode;
-            FloatingEpisodeText.Visibility = string.IsNullOrWhiteSpace(status.Episode)
-                ? Visibility.Collapsed
-                : Visibility.Visible;
+            SetFloatingEpisode(status.Episode);
             FloatingTimeText.Text = status.HasVideo
                 ? $"{FormatVideoTime(status.CurrentTime)} / {FormatVideoTime(status.Duration, unknownWhenZero: true)}"
                 : "--:-- / --:--";
@@ -469,11 +464,20 @@ public partial class MainWindow : Window
     {
         FloatingTitleText.Text = title;
         FloatingTitleText.ToolTip = title;
-        FloatingEpisodeText.Text = string.Empty;
-        FloatingEpisodeText.ToolTip = null;
-        FloatingEpisodeText.Visibility = Visibility.Collapsed;
+        SetFloatingEpisode(null);
         FloatingTimeText.Text = "--:-- / --:--";
         FloatingRateText.Text = string.Empty;
+    }
+
+    private void SetFloatingEpisode(string? episode)
+    {
+        var hasEpisode = !string.IsNullOrWhiteSpace(episode);
+        FloatingEpisodeText.Text = hasEpisode ? episode! : string.Empty;
+        FloatingEpisodeText.ToolTip = hasEpisode ? episode : null;
+        FloatingEpisodeText.Visibility = hasEpisode ? Visibility.Visible : Visibility.Collapsed;
+        FloatingEpisodeColumn.Width = hasEpisode
+            ? new GridLength(2, GridUnitType.Star)
+            : new GridLength(0);
     }
 
     private void UpdateInactivePauseRetraction(VideoStatus status)
@@ -505,14 +509,13 @@ public partial class MainWindow : Window
         }
 
         var workArea = WindowService.GetCurrentWorkArea(this);
-        var windowWidth = ActualWidth > 0 ? ActualWidth : Width;
+        var windowWidth = ActualWidth;
         var retractToLeft = Left + (windowWidth / 2) <= workArea.Left + (workArea.Width / 2);
         var targetLeft = retractToLeft
             ? workArea.Left - windowWidth + AppDefaults.RetractedVisibleWidth
             : workArea.Right - AppDefaults.RetractedVisibleWidth;
         _isRetracted = true;
         FloatingHeader.IsHitTestVisible = false;
-        WindowResizeBar.IsHitTestVisible = false;
         AnimateWindowTo(targetLeft, AppDefaults.RetractedWindowOpacity);
         AppLogger.Log($"Paused inactive window retracted to {(retractToLeft ? "left" : "right")}");
     }
@@ -526,7 +529,6 @@ public partial class MainWindow : Window
 
         _isRetracted = false;
         FloatingHeader.IsHitTestVisible = true;
-        WindowResizeBar.IsHitTestVisible = true;
         AnimateWindowTo(_expandedWindowLeft, 1, animate);
         AppLogger.Log("Retracted window restored");
     }
@@ -544,58 +546,29 @@ public partial class MainWindow : Window
             return;
         }
 
-        var transitionVersion = _windowTransitionVersion;
         _windowTransitionRunning = true;
         _windowTransitionTargetLeft = targetLeft;
         _windowTransitionTargetOpacity = targetOpacity;
 
-        var duration = TimeSpan.FromMilliseconds(AppDefaults.WindowTransitionDurationMilliseconds);
+        var duration = TimeSpan.FromSeconds(AppDefaults.WindowTransitionDurationSeconds);
         var easing = new CubicEase { EasingMode = EasingMode.EaseInOut };
-        var leftAnimation = new DoubleAnimation(startLeft, targetLeft, duration)
-        {
-            EasingFunction = easing,
-            FillBehavior = FillBehavior.HoldEnd
-        };
-        var opacityAnimation = new DoubleAnimation(startOpacity, targetOpacity, duration)
-        {
-            EasingFunction = easing,
-            FillBehavior = FillBehavior.HoldEnd
-        };
-        var remainingAnimations = 2;
+        var leftAnimation = new DoubleAnimation(startLeft, targetLeft, duration) { EasingFunction = easing };
+        var opacityAnimation = new DoubleAnimation(startOpacity, targetOpacity, duration) { EasingFunction = easing };
 
-        void AnimationCompleted(object? sender, EventArgs e)
-        {
-            if (transitionVersion != _windowTransitionVersion || !_windowTransitionRunning)
-            {
-                return;
-            }
+        // Both animations share one duration and easing function, so they finish in the same
+        // frame and a single completion handler marks the end of the whole transition.
+        leftAnimation.Completed += (_, _) => CompleteWindowTransition();
 
-            remainingAnimations--;
-            if (remainingAnimations == 0)
-            {
-                CompleteWindowTransition();
-            }
-        }
-
-        leftAnimation.Completed += AnimationCompleted;
-        opacityAnimation.Completed += AnimationCompleted;
         BeginAnimation(LeftProperty, leftAnimation);
         BeginAnimation(OpacityProperty, opacityAnimation);
     }
 
     private void CancelWindowTransitionAtCurrentValue()
     {
-        var currentLeft = Left;
-        var currentOpacity = Opacity;
-
-        _windowTransitionVersion++;
-        // Update the base values while the old animation still supplies the same effective values.
-        // Removing its clocks afterward therefore cannot make the native window jump.
-        Left = currentLeft;
-        Opacity = currentOpacity;
-        BeginAnimation(LeftProperty, null);
-        BeginAnimation(OpacityProperty, null);
-        _windowTransitionRunning = false;
+        // The Left/Opacity getters return the values the running animations currently present,
+        // so committing them as base values before removing the clocks cannot make the native
+        // window jump.
+        EndWindowTransition(Left, Opacity);
     }
 
     private void CompleteWindowTransition()
@@ -605,14 +578,19 @@ public partial class MainWindow : Window
             return;
         }
 
-        _windowTransitionVersion++;
-        // Both animations are holding their end values here, so committing the matching base
-        // values before removing the clocks keeps the rendered position and opacity unchanged.
-        Left = _windowTransitionTargetLeft;
-        Opacity = _windowTransitionTargetOpacity;
+        // Both animations are holding their end values here, so committing those values before
+        // removing the clocks keeps the rendered position and opacity unchanged.
+        EndWindowTransition(_windowTransitionTargetLeft, _windowTransitionTargetOpacity);
+    }
+
+    private void EndWindowTransition(double left, double opacity)
+    {
+        // Clear the flag before removing the clocks so they cannot trigger a completion commit.
+        _windowTransitionRunning = false;
+        Left = left;
+        Opacity = opacity;
         BeginAnimation(LeftProperty, null);
         BeginAnimation(OpacityProperty, null);
-        _windowTransitionRunning = false;
     }
 
     private void CancelInactivePauseRetraction()
@@ -647,16 +625,14 @@ public partial class MainWindow : Window
 
     private void WindowChrome_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        var radius = AppDefaults.WindowCornerRadius.TopLeft;
         if (WindowChrome.Clip is not RectangleGeometry clip)
         {
-            clip = new RectangleGeometry();
+            var radius = AppDefaults.WindowCornerRadius.TopLeft;
+            clip = new RectangleGeometry { RadiusX = radius, RadiusY = radius };
             WindowChrome.Clip = clip;
         }
 
         clip.Rect = new Rect(e.NewSize);
-        clip.RadiusX = radius;
-        clip.RadiusY = radius;
     }
 
     private static bool HasInteractiveAncestor(DependencyObject? source, DependencyObject header)
@@ -678,12 +654,6 @@ public partial class MainWindow : Window
         FrameworkContentElement contentElement => contentElement.Parent,
         _ => LogicalTreeHelper.GetParent(child)
     };
-
-    private void ResizeThumb_DragDelta(object sender, System.Windows.Controls.Primitives.DragDeltaEventArgs e)
-    {
-        Width = Math.Max(MinWidth, Width + e.HorizontalChange);
-        Height = Math.Max(MinHeight, Height + e.VerticalChange);
-    }
 
     private void TopmostCheckBox_Changed(object sender, RoutedEventArgs e)
     {
