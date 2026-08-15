@@ -1,3 +1,5 @@
+using System.Windows;
+
 namespace FloatingGuideBrowser.Models;
 
 public static class AppDefaults
@@ -17,6 +19,9 @@ public static class AppDefaults
     public const double MaximumAutoRetractDelaySeconds = 300;
     public const double RetractedWindowOpacity = 0.25;
     public const double RetractedVisibleWidth = 28;
+    public const double WindowTransitionDurationMilliseconds = 260;
+
+    public static readonly CornerRadius WindowCornerRadius = new(8);
 
     public static readonly HotkeyConfiguration Hotkeys = new(
         new HotkeyGesture(HotkeyInputCodes.MouseMiddle, HotkeyModifiers.Alt),

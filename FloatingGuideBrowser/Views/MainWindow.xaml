@@ -8,13 +8,17 @@
         Height="{x:Static models:AppDefaults.WindowHeight}"
         MinWidth="{x:Static models:AppDefaults.MinimumWindowWidth}"
         MinHeight="{x:Static models:AppDefaults.MinimumWindowHeight}"
-        Background="#17191D"
+        Background="Transparent"
         AllowsTransparency="True"
         WindowStyle="None"
         ResizeMode="NoResize"
         SourceInitialized="Window_SourceInitialized"
         Loaded="Window_Loaded"
         Closing="Window_Closing">
+    <Border x:Name="WindowChrome"
+            Background="#17191D"
+            CornerRadius="{x:Static models:AppDefaults.WindowCornerRadius}"
+            SizeChanged="WindowChrome_SizeChanged">
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -107,4 +111,5 @@
             </Grid>
         </Border>
     </Grid>
+    </Border>
 </Window>

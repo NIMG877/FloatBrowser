@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using FloatingGuideBrowser.Models;
@@ -27,6 +28,10 @@ public partial class MainWindow : Window
     private DateTime? _inactivePausedSinceUtc;
     private bool _isRetracted;
     private double _expandedWindowLeft;
+    private long _windowTransitionVersion;
+    private bool _windowTransitionRunning;
+    private double _windowTransitionTargetLeft;
+    private double _windowTransitionTargetOpacity;
 
     public MainWindow()
     {
@@ -494,30 +499,120 @@ public partial class MainWindow : Window
             return;
         }
 
-        _expandedWindowLeft = Left;
+        if (!_windowTransitionRunning)
+        {
+            _expandedWindowLeft = Left;
+        }
+
         var workArea = WindowService.GetCurrentWorkArea(this);
         var windowWidth = ActualWidth > 0 ? ActualWidth : Width;
-        Left = workArea.Left - windowWidth + AppDefaults.RetractedVisibleWidth;
-        Opacity = AppDefaults.RetractedWindowOpacity;
+        var retractToLeft = Left + (windowWidth / 2) <= workArea.Left + (workArea.Width / 2);
+        var targetLeft = retractToLeft
+            ? workArea.Left - windowWidth + AppDefaults.RetractedVisibleWidth
+            : workArea.Right - AppDefaults.RetractedVisibleWidth;
+        _isRetracted = true;
         FloatingHeader.IsHitTestVisible = false;
         WindowResizeBar.IsHitTestVisible = false;
-        _isRetracted = true;
-        AppLogger.Log("Paused inactive window retracted");
+        AnimateWindowTo(targetLeft, AppDefaults.RetractedWindowOpacity);
+        AppLogger.Log($"Paused inactive window retracted to {(retractToLeft ? "left" : "right")}");
     }
 
-    private void RestoreRetractedWindow()
+    private void RestoreRetractedWindow(bool animate = true)
     {
         if (!_isRetracted)
         {
             return;
         }
 
-        Left = _expandedWindowLeft;
-        Opacity = 1;
+        _isRetracted = false;
         FloatingHeader.IsHitTestVisible = true;
         WindowResizeBar.IsHitTestVisible = true;
-        _isRetracted = false;
+        AnimateWindowTo(_expandedWindowLeft, 1, animate);
         AppLogger.Log("Retracted window restored");
+    }
+
+    private void AnimateWindowTo(double targetLeft, double targetOpacity, bool animate = true)
+    {
+        var startLeft = Left;
+        var startOpacity = Opacity;
+        CancelWindowTransitionAtCurrentValue();
+
+        if (!animate)
+        {
+            Left = targetLeft;
+            Opacity = targetOpacity;
+            return;
+        }
+
+        var transitionVersion = _windowTransitionVersion;
+        _windowTransitionRunning = true;
+        _windowTransitionTargetLeft = targetLeft;
+        _windowTransitionTargetOpacity = targetOpacity;
+
+        var duration = TimeSpan.FromMilliseconds(AppDefaults.WindowTransitionDurationMilliseconds);
+        var easing = new CubicEase { EasingMode = EasingMode.EaseInOut };
+        var leftAnimation = new DoubleAnimation(startLeft, targetLeft, duration)
+        {
+            EasingFunction = easing,
+            FillBehavior = FillBehavior.HoldEnd
+        };
+        var opacityAnimation = new DoubleAnimation(startOpacity, targetOpacity, duration)
+        {
+            EasingFunction = easing,
+            FillBehavior = FillBehavior.HoldEnd
+        };
+        var remainingAnimations = 2;
+
+        void AnimationCompleted(object? sender, EventArgs e)
+        {
+            if (transitionVersion != _windowTransitionVersion || !_windowTransitionRunning)
+            {
+                return;
+            }
+
+            remainingAnimations--;
+            if (remainingAnimations == 0)
+            {
+                CompleteWindowTransition();
+            }
+        }
+
+        leftAnimation.Completed += AnimationCompleted;
+        opacityAnimation.Completed += AnimationCompleted;
+        BeginAnimation(LeftProperty, leftAnimation);
+        BeginAnimation(OpacityProperty, opacityAnimation);
+    }
+
+    private void CancelWindowTransitionAtCurrentValue()
+    {
+        var currentLeft = Left;
+        var currentOpacity = Opacity;
+
+        _windowTransitionVersion++;
+        // Update the base values while the old animation still supplies the same effective values.
+        // Removing its clocks afterward therefore cannot make the native window jump.
+        Left = currentLeft;
+        Opacity = currentOpacity;
+        BeginAnimation(LeftProperty, null);
+        BeginAnimation(OpacityProperty, null);
+        _windowTransitionRunning = false;
+    }
+
+    private void CompleteWindowTransition()
+    {
+        if (!_windowTransitionRunning)
+        {
+            return;
+        }
+
+        _windowTransitionVersion++;
+        // Both animations are holding their end values here, so committing the matching base
+        // values before removing the clocks keeps the rendered position and opacity unchanged.
+        Left = _windowTransitionTargetLeft;
+        Opacity = _windowTransitionTargetOpacity;
+        BeginAnimation(LeftProperty, null);
+        BeginAnimation(OpacityProperty, null);
+        _windowTransitionRunning = false;
     }
 
     private void CancelInactivePauseRetraction()
@@ -545,8 +640,23 @@ public partial class MainWindow : Window
             sender is DependencyObject header &&
             !HasInteractiveAncestor(e.OriginalSource as DependencyObject, header))
         {
+            CancelWindowTransitionAtCurrentValue();
             DragMove();
         }
+    }
+
+    private void WindowChrome_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var radius = AppDefaults.WindowCornerRadius.TopLeft;
+        if (WindowChrome.Clip is not RectangleGeometry clip)
+        {
+            clip = new RectangleGeometry();
+            WindowChrome.Clip = clip;
+        }
+
+        clip.Rect = new Rect(e.NewSize);
+        clip.RadiusX = radius;
+        clip.RadiusY = radius;
     }
 
     private static bool HasInteractiveAncestor(DependencyObject? source, DependencyObject header)
@@ -586,7 +696,8 @@ public partial class MainWindow : Window
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
         _videoStatusTimer.Stop();
-        RestoreRetractedWindow();
+        RestoreRetractedWindow(animate: false);
+        CompleteWindowTransition();
         WindowService.CaptureBounds(this, _settings);
         if (Browser.Source is { IsAbsoluteUri: true } currentUri && IsHttpUrl(currentUri.AbsoluteUri))
         {

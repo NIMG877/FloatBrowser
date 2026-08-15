@@ -52,7 +52,7 @@
                  VerticalContentAlignment="Center" />
 
         <CheckBox x:Name="AutoRetractCheckBox" Grid.Row="2" Grid.ColumnSpan="2" Margin="0,8,0,0"
-                  Content="暂停且失焦后自动降低透明度并向左收起" />
+                  Content="暂停且失焦后自动降低透明度并向最近的侧边收起" />
 
         <TextBlock Grid.Row="3" Grid.Column="0" Margin="0,8,0,0" VerticalAlignment="Center"
                    IsEnabled="{Binding IsChecked, ElementName=AutoRetractCheckBox}"
