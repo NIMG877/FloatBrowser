@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace FloatingGuideBrowser.Models;
 
 public sealed class AppSettings
@@ -6,7 +8,7 @@ public sealed class AppSettings
     public double WindowTop { get; set; } = double.NaN;
     public double WindowWidth { get; set; } = AppDefaults.WindowWidth;
     public double WindowHeight { get; set; } = AppDefaults.WindowHeight;
-    public bool Topmost { get; set; } = true;
+    public bool Topmost { get; set; } = AppDefaults.Topmost;
     public bool FloatingMode { get; set; }
     public string LastUrl { get; set; } = AppDefaults.HomeUrl;
     public double SeekSeconds { get; set; } = AppDefaults.SeekSeconds;
@@ -22,4 +24,12 @@ public sealed class AppSettings
     public HotkeyModifiers ForwardHotkeyModifiers { get; set; } = AppDefaults.Hotkeys.Forward.Modifiers;
     public HotkeyModifiers PlaybackRateUpHotkeyModifiers { get; set; } = AppDefaults.Hotkeys.PlaybackRateUp.Modifiers;
     public HotkeyModifiers PlaybackRateDownHotkeyModifiers { get; set; } = AppDefaults.Hotkeys.PlaybackRateDown.Modifiers;
+
+    // Structured view over the flat hotkey properties above, which are the on-disk JSON shape.
+    [JsonIgnore]
+    public HotkeyConfiguration Hotkeys
+    {
+        get => HotkeyConfiguration.FromSettings(this);
+        set => value.ApplyTo(this);
+    }
 }

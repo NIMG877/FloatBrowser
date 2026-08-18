@@ -54,8 +54,8 @@ public static class WindowService
 
         settings.WindowLeft = bounds.Left;
         settings.WindowTop = bounds.Top;
-        settings.WindowWidth = Math.Max(AppDefaults.MinimumWindowWidth, bounds.Width);
-        settings.WindowHeight = Math.Max(AppDefaults.MinimumWindowHeight, bounds.Height);
+        settings.WindowWidth = bounds.Width;
+        settings.WindowHeight = bounds.Height;
     }
 
     public static Rect GetCurrentWorkArea(Window window)
@@ -74,15 +74,11 @@ public static class WindowService
             return SystemParameters.WorkArea;
         }
 
-        var transform = PresentationSource.FromVisual(window)?.CompositionTarget?.TransformFromDevice;
-        if (transform is null)
-        {
-            return SystemParameters.WorkArea;
-        }
+        var transform = PresentationSource.FromVisual(window)!.CompositionTarget!.TransformFromDevice;
 
-        var topLeft = transform.Value.Transform(
+        var topLeft = transform.Transform(
             new Point(monitorInfo.WorkArea.Left, monitorInfo.WorkArea.Top));
-        var bottomRight = transform.Value.Transform(
+        var bottomRight = transform.Transform(
             new Point(monitorInfo.WorkArea.Right, monitorInfo.WorkArea.Bottom));
         return new Rect(topLeft, bottomRight);
     }

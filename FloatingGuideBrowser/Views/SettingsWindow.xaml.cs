@@ -8,12 +8,29 @@ namespace FloatingGuideBrowser.Views;
 
 public partial class SettingsWindow : Window
 {
+    private static readonly (ModifierKeys Wpf, HotkeyModifiers Hotkey)[] ModifierMappings =
+    [
+        (ModifierKeys.Control, HotkeyModifiers.Control),
+        (ModifierKeys.Alt, HotkeyModifiers.Alt),
+        (ModifierKeys.Shift, HotkeyModifiers.Shift),
+        (ModifierKeys.Windows, HotkeyModifiers.Windows)
+    ];
+
+    private readonly Dictionary<HotkeyAction, TextBox> _hotkeyBoxes;
     private HotkeyConfiguration _hotkeys;
 
     public SettingsWindow(AppSettings settings)
     {
-        _hotkeys = HotkeyConfiguration.FromSettings(settings);
+        _hotkeys = settings.Hotkeys;
         InitializeComponent();
+        _hotkeyBoxes = new Dictionary<HotkeyAction, TextBox>
+        {
+            [HotkeyAction.TogglePlayPause] = PlayPauseHotkeyTextBox,
+            [HotkeyAction.SeekBackward] = BackwardHotkeyTextBox,
+            [HotkeyAction.SeekForward] = ForwardHotkeyTextBox,
+            [HotkeyAction.IncreasePlaybackRate] = PlaybackRateUpHotkeyTextBox,
+            [HotkeyAction.DecreasePlaybackRate] = PlaybackRateDownHotkeyTextBox
+        };
         SeekSecondsTextBox.Text = settings.SeekSeconds.ToString(CultureInfo.CurrentCulture);
         AutoRetractCheckBox.IsChecked = settings.AutoRetractEnabled;
         AutoRetractDelayTextBox.Text = settings.AutoRetractDelaySeconds.ToString(CultureInfo.CurrentCulture);
@@ -50,20 +67,14 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        AssignHotkey(sender as TextBox, new HotkeyGesture(virtualKey, GetCurrentModifiers()));
+        AssignHotkey((TextBox)sender, new HotkeyGesture(virtualKey, GetCurrentModifiers()));
     }
 
     private void HotkeyTextBox_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (sender is not TextBox textBox)
+        var textBox = BeginHotkeyCapture(sender, e);
+        if (textBox is null)
         {
-            return;
-        }
-
-        e.Handled = true;
-        if (!textBox.IsKeyboardFocusWithin)
-        {
-            textBox.Focus();
             return;
         }
 
@@ -82,53 +93,48 @@ public partial class SettingsWindow : Window
 
     private void HotkeyTextBox_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (sender is not TextBox textBox)
+        var textBox = BeginHotkeyCapture(sender, e);
+        if (textBox is null)
         {
-            return;
-        }
-
-        e.Handled = true;
-        if (!textBox.IsKeyboardFocusWithin)
-        {
-            textBox.Focus();
             return;
         }
 
         if (e.Delta != 0)
         {
             AssignHotkey(textBox, new HotkeyGesture(
-                e.Delta > 0 ? HotkeyInputCodes.WheelUp : HotkeyInputCodes.WheelDown,
+                HotkeyInputCodes.WheelFromDelta(e.Delta),
                 GetCurrentModifiers()));
         }
     }
 
-    private void AssignHotkey(TextBox? textBox, HotkeyGesture gesture)
+    private static TextBox? BeginHotkeyCapture(object sender, RoutedEventArgs e)
     {
-        _hotkeys = textBox?.Name switch
+        if (sender is not TextBox textBox)
         {
-            nameof(PlayPauseHotkeyTextBox) => _hotkeys with { PlayPause = gesture },
-            nameof(BackwardHotkeyTextBox) => _hotkeys with { Backward = gesture },
-            nameof(ForwardHotkeyTextBox) => _hotkeys with { Forward = gesture },
-            nameof(PlaybackRateUpHotkeyTextBox) => _hotkeys with { PlaybackRateUp = gesture },
-            nameof(PlaybackRateDownHotkeyTextBox) => _hotkeys with { PlaybackRateDown = gesture },
-            _ => _hotkeys
-        };
+            return null;
+        }
 
+        e.Handled = true;
+        if (!textBox.IsKeyboardFocusWithin)
+        {
+            textBox.Focus();
+            return null;
+        }
+
+        return textBox;
+    }
+
+    private void AssignHotkey(TextBox textBox, HotkeyGesture gesture)
+    {
+        var action = _hotkeyBoxes.Single(pair => pair.Value == textBox).Key;
+        _hotkeys = _hotkeys.With(action, gesture);
         UpdateHotkeyTexts();
     }
 
     private void SaveButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!double.TryParse(SeekSecondsTextBox.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out var seconds) ||
-            !double.IsFinite(seconds) ||
-            seconds is < AppDefaults.MinimumSeekSeconds or > AppDefaults.MaximumSeekSeconds)
+        if (!TryReadSeconds(SeekSecondsTextBox, "快退/快进秒数", AppDefaults.SeekSecondsRange, out var seconds))
         {
-            MessageBox.Show(
-                $"快退/快进秒数必须是 {AppDefaults.MinimumSeekSeconds:0} 到 " +
-                $"{AppDefaults.MaximumSeekSeconds:0} 之间的数字。",
-                "设置无效",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
-            SeekSecondsTextBox.Focus();
             return;
         }
 
@@ -140,21 +146,9 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        if (!double.TryParse(
-                AutoRetractDelayTextBox.Text,
-                NumberStyles.Float,
-                CultureInfo.CurrentCulture,
-                out var autoRetractDelaySeconds) ||
-            !double.IsFinite(autoRetractDelaySeconds) ||
-            autoRetractDelaySeconds is < AppDefaults.MinimumAutoRetractDelaySeconds or
-                > AppDefaults.MaximumAutoRetractDelaySeconds)
+        if (!TryReadSeconds(AutoRetractDelayTextBox, "自动收起等待秒数", AppDefaults.AutoRetractDelayRange,
+                out var autoRetractDelaySeconds))
         {
-            MessageBox.Show(
-                $"自动收起等待秒数必须是 {AppDefaults.MinimumAutoRetractDelaySeconds:0} 到 " +
-                $"{AppDefaults.MaximumAutoRetractDelaySeconds:0} 之间的数字。",
-                "设置无效",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
-            AutoRetractDelayTextBox.Focus();
             return;
         }
 
@@ -164,36 +158,40 @@ public partial class SettingsWindow : Window
         DialogResult = true;
     }
 
+    private static bool TryReadSeconds(TextBox box, string fieldLabel, DoubleRange range, out double value)
+    {
+        if (double.TryParse(box.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out value) &&
+            range.Contains(value))
+        {
+            return true;
+        }
+
+        MessageBox.Show(
+            $"{fieldLabel}必须是 {range.Min:0} 到 {range.Max:0} 之间的数字。",
+            "设置无效",
+            MessageBoxButton.OK, MessageBoxImage.Warning);
+        box.Focus();
+        value = 0;
+        return false;
+    }
+
     private void UpdateHotkeyTexts()
     {
-        PlayPauseHotkeyTextBox.Text = _hotkeys.PlayPause.ToString();
-        BackwardHotkeyTextBox.Text = _hotkeys.Backward.ToString();
-        ForwardHotkeyTextBox.Text = _hotkeys.Forward.ToString();
-        PlaybackRateUpHotkeyTextBox.Text = _hotkeys.PlaybackRateUp.ToString();
-        PlaybackRateDownHotkeyTextBox.Text = _hotkeys.PlaybackRateDown.ToString();
+        foreach (var (action, box) in _hotkeyBoxes)
+        {
+            box.Text = _hotkeys[action].ToString();
+        }
     }
 
     private static HotkeyModifiers GetCurrentModifiers()
     {
         var modifiers = HotkeyModifiers.None;
-        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+        foreach (var (wpf, hotkey) in ModifierMappings)
         {
-            modifiers |= HotkeyModifiers.Control;
-        }
-
-        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Alt))
-        {
-            modifiers |= HotkeyModifiers.Alt;
-        }
-
-        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
-        {
-            modifiers |= HotkeyModifiers.Shift;
-        }
-
-        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Windows))
-        {
-            modifiers |= HotkeyModifiers.Windows;
+            if (Keyboard.Modifiers.HasFlag(wpf))
+            {
+                modifiers |= hotkey;
+            }
         }
 
         return modifiers;

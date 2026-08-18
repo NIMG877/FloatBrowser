@@ -12,14 +12,9 @@ public partial class App : Application
         DispatcherUnhandledException += OnDispatcherUnhandledException;
     }
 
-    private static void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
-    {
+    // Log only; do not mark the exception handled. An unhandled UI exception is an internal
+    // error whose root cause should surface (process termination) instead of being masked
+    // behind a message box while the app limps on with unknown state.
+    private static void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e) =>
         AppLogger.Log($"Unhandled UI error: {e.Exception}");
-        MessageBox.Show(
-            $"应用遇到了未处理的错误，但会尝试继续运行。\n\n{e.Exception.Message}",
-            "Floating Guide Browser",
-            MessageBoxButton.OK,
-            MessageBoxImage.Error);
-        e.Handled = true;
-    }
 }

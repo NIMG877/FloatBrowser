@@ -28,6 +28,7 @@ public sealed class VideoController(IWebView2 webView)
     // condition applies, which dominates the score.
     private const string VideoSelectionPrelude = """
         const videos = Array.from(document.querySelectorAll('video'));
+        const isPlaying = video => !video.paused && !video.ended;
         const videoScore = (video, bonus) => {
             const rect = video.getBoundingClientRect();
             const visible = rect.width > 0 && rect.height > 0 &&
@@ -45,7 +46,7 @@ public sealed class VideoController(IWebView2 webView)
             {{VideoSelectionPrelude}}
             if (videos.length === 0) return 'NoVideoFound';
 
-            const playing = videos.filter(video => !video.paused && !video.ended);
+            const playing = videos.filter(isPlaying);
             if (playing.length > 0) {
                 playing.forEach(video => video.pause());
                 return `Success|pause|videos=${playing.length}/${videos.length}`;
@@ -62,9 +63,9 @@ public sealed class VideoController(IWebView2 webView)
         })()
         """);
 
-    public Task<VideoCommandResult> SeekBackwardAsync(double seconds) => SeekAsync(-Math.Abs(seconds));
+    public Task<VideoCommandResult> SeekBackwardAsync(double seconds) => SeekAsync(-seconds);
 
-    public Task<VideoCommandResult> SeekForwardAsync(double seconds) => SeekAsync(Math.Abs(seconds));
+    public Task<VideoCommandResult> SeekForwardAsync(double seconds) => SeekAsync(seconds);
 
     public Task<VideoCommandResult> IncreasePlaybackRateAsync() => AdjustPlaybackRateAsync(1);
 
@@ -101,7 +102,7 @@ public sealed class VideoController(IWebView2 webView)
                         };
                     }
 
-                    const video = pickBestVideo(v => !v.paused && !v.ended);
+                    const video = pickBestVideo(isPlaying);
 
                     let episode = null;
                     const state = window.__INITIAL_STATE__;
@@ -167,7 +168,7 @@ public sealed class VideoController(IWebView2 webView)
             {{VideoSelectionPrelude}}
             if (videos.length === 0) return 'NoVideoFound';
 
-            const activeVideo = pickBestVideo(v => !v.paused && !v.ended);
+            const activeVideo = pickBestVideo(isPlaying);
             const currentRate = activeVideo.playbackRate;
             let nextRate;
             if ({{direction}} > 0) {
@@ -186,17 +187,12 @@ public sealed class VideoController(IWebView2 webView)
 
     private Task<VideoCommandResult> SeekAsync(double delta)
     {
-        if (!double.IsFinite(delta))
-        {
-            return Task.FromResult(VideoCommandResult.JavascriptError);
-        }
-
         var value = delta.ToString(CultureInfo.InvariantCulture);
         return ExecuteAsync($$"""
             (() => {
                 {{VideoSelectionPrelude}}
                 if (videos.length === 0) return 'NoVideoFound';
-                const active = videos.filter(video => !video.paused && !video.ended);
+                const active = videos.filter(isPlaying);
                 // Deliberately not pickBestVideo: with nothing playing, seek falls back
                 // to the physically largest video regardless of visibility.
                 const targets = active.length > 0 ? active : [videos.reduce((best, current) => {

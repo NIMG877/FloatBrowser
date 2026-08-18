@@ -5,15 +5,6 @@ using FloatingGuideBrowser.Models;
 
 namespace FloatingGuideBrowser.Services;
 
-public enum HotkeyAction
-{
-    TogglePlayPause,
-    SeekBackward,
-    SeekForward,
-    IncreasePlaybackRate,
-    DecreasePlaybackRate
-}
-
 public sealed class HotkeyService : IDisposable
 {
     private readonly HwndSource _messageWindow;
@@ -33,11 +24,7 @@ public sealed class HotkeyService : IDisposable
         });
         _messageWindow.AddHook(WindowHook);
 
-        var devices = CreateRawInputDevices(NativeMethods.RidevInputSink, _messageWindow.Handle);
-        _registered = NativeMethods.RegisterRawInputDevices(
-            devices,
-            (uint)devices.Length,
-            (uint)Marshal.SizeOf<NativeMethods.RawInputDevice>());
+        _registered = RegisterDevices(NativeMethods.RidevInputSink, _messageWindow.Handle);
 
         AppLogger.Log(_registered
             ? $"Raw keyboard and mouse input registered for HWND 0x{_messageWindow.Handle:X}"
@@ -56,7 +43,7 @@ public sealed class HotkeyService : IDisposable
         }
     }
 
-    public string? Configure(AppSettings settings) => Configure(HotkeyConfiguration.FromSettings(settings));
+    public string? Configure(AppSettings settings) => Configure(settings.Hotkeys);
 
     public string? Configure(HotkeyConfiguration hotkeys)
     {
@@ -72,14 +59,8 @@ public sealed class HotkeyService : IDisposable
         }
 
         _pressedInputs.Clear();
-        _bindings = new Dictionary<HotkeyGesture, HotkeyAction>
-        {
-            [hotkeys.PlayPause] = HotkeyAction.TogglePlayPause,
-            [hotkeys.Backward] = HotkeyAction.SeekBackward,
-            [hotkeys.Forward] = HotkeyAction.SeekForward,
-            [hotkeys.PlaybackRateUp] = HotkeyAction.IncreasePlaybackRate,
-            [hotkeys.PlaybackRateDown] = HotkeyAction.DecreasePlaybackRate
-        };
+        _bindings = Enum.GetValues<HotkeyAction>()
+            .ToDictionary(action => hotkeys[action]);
         return null;
     }
 
@@ -178,7 +159,7 @@ public sealed class HotkeyService : IDisposable
             if (delta != 0)
             {
                 DispatchGesture(new HotkeyGesture(
-                    delta > 0 ? HotkeyInputCodes.WheelUp : HotkeyInputCodes.WheelDown,
+                    HotkeyInputCodes.WheelFromDelta(delta),
                     _activeModifiers));
             }
         }
@@ -235,15 +216,20 @@ public sealed class HotkeyService : IDisposable
         _disposed = true;
         if (_registered)
         {
-            var devices = CreateRawInputDevices(NativeMethods.RidevRemove, IntPtr.Zero);
-            NativeMethods.RegisterRawInputDevices(
-                devices,
-                (uint)devices.Length,
-                (uint)Marshal.SizeOf<NativeMethods.RawInputDevice>());
+            RegisterDevices(NativeMethods.RidevRemove, IntPtr.Zero);
         }
 
         _messageWindow.RemoveHook(WindowHook);
         _messageWindow.Dispose();
+    }
+
+    private static bool RegisterDevices(uint flags, IntPtr targetWindow)
+    {
+        var devices = CreateRawInputDevices(flags, targetWindow);
+        return NativeMethods.RegisterRawInputDevices(
+            devices,
+            (uint)devices.Length,
+            (uint)Marshal.SizeOf<NativeMethods.RawInputDevice>());
     }
 
     private static NativeMethods.RawInputDevice[] CreateRawInputDevices(uint flags, IntPtr targetWindow) =>

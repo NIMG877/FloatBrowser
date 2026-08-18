@@ -7,16 +7,30 @@ public readonly record struct HotkeyConfiguration(
     HotkeyGesture PlaybackRateUp,
     HotkeyGesture PlaybackRateDown)
 {
-    public static HotkeyConfiguration FromSettings(AppSettings settings) => new(
-        new HotkeyGesture(settings.PlayPauseHotkey, settings.PlayPauseHotkeyModifiers),
-        new HotkeyGesture(settings.BackwardHotkey, settings.BackwardHotkeyModifiers),
-        new HotkeyGesture(settings.ForwardHotkey, settings.ForwardHotkeyModifiers),
-        new HotkeyGesture(settings.PlaybackRateUpHotkey, settings.PlaybackRateUpHotkeyModifiers),
-        new HotkeyGesture(settings.PlaybackRateDownHotkey, settings.PlaybackRateDownHotkeyModifiers));
+    public HotkeyGesture this[HotkeyAction action] => action switch
+    {
+        HotkeyAction.TogglePlayPause => PlayPause,
+        HotkeyAction.SeekBackward => Backward,
+        HotkeyAction.SeekForward => Forward,
+        HotkeyAction.IncreasePlaybackRate => PlaybackRateUp,
+        HotkeyAction.DecreasePlaybackRate => PlaybackRateDown,
+        _ => throw new ArgumentOutOfRangeException(nameof(action), action, null)
+    };
+
+    public HotkeyConfiguration With(HotkeyAction action, HotkeyGesture gesture) => action switch
+    {
+        HotkeyAction.TogglePlayPause => this with { PlayPause = gesture },
+        HotkeyAction.SeekBackward => this with { Backward = gesture },
+        HotkeyAction.SeekForward => this with { Forward = gesture },
+        HotkeyAction.IncreasePlaybackRate => this with { PlaybackRateUp = gesture },
+        HotkeyAction.DecreasePlaybackRate => this with { PlaybackRateDown = gesture },
+        _ => throw new ArgumentOutOfRangeException(nameof(action), action, null)
+    };
 
     public string? GetValidationError()
     {
-        HotkeyGesture[] gestures = [PlayPause, Backward, Forward, PlaybackRateUp, PlaybackRateDown];
+        var configuration = this;
+        var gestures = Enum.GetValues<HotkeyAction>().Select(action => configuration[action]).ToArray();
         if (gestures.Any(gesture => !gesture.IsValid))
         {
             return "每个快捷键都必须包含一个非修饰键。";
@@ -27,7 +41,14 @@ public readonly record struct HotkeyConfiguration(
             : "五个功能不能使用相同的快捷键。";
     }
 
-    public void ApplyTo(AppSettings settings)
+    internal static HotkeyConfiguration FromSettings(AppSettings settings) => new(
+        new HotkeyGesture(settings.PlayPauseHotkey, settings.PlayPauseHotkeyModifiers),
+        new HotkeyGesture(settings.BackwardHotkey, settings.BackwardHotkeyModifiers),
+        new HotkeyGesture(settings.ForwardHotkey, settings.ForwardHotkeyModifiers),
+        new HotkeyGesture(settings.PlaybackRateUpHotkey, settings.PlaybackRateUpHotkeyModifiers),
+        new HotkeyGesture(settings.PlaybackRateDownHotkey, settings.PlaybackRateDownHotkeyModifiers));
+
+    internal void ApplyTo(AppSettings settings)
     {
         settings.PlayPauseHotkey = PlayPause.InputCode;
         settings.PlayPauseHotkeyModifiers = PlayPause.Modifiers;

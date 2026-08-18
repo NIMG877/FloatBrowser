@@ -24,6 +24,8 @@ public static class HotkeyInputCodes
     public const uint WheelDown = 0x104;
 
     public static bool IsMouse(uint inputCode) => inputCode is >= MouseLeft and <= WheelDown;
+
+    public static uint WheelFromDelta(int delta) => delta > 0 ? WheelUp : WheelDown;
 }
 
 public readonly record struct HotkeyGesture(uint InputCode, HotkeyModifiers Modifiers)
@@ -33,27 +35,23 @@ public readonly record struct HotkeyGesture(uint InputCode, HotkeyModifiers Modi
          (InputCode is > 0 and < 0xFF && !TryGetModifier(InputCode, out _))) &&
         (Modifiers & ~HotkeyModifiers.All) == 0;
 
+    private static readonly (HotkeyModifiers Flag, string Label)[] ModifierLabels =
+    [
+        (HotkeyModifiers.Control, "Ctrl"),
+        (HotkeyModifiers.Alt, "Alt"),
+        (HotkeyModifiers.Shift, "Shift"),
+        (HotkeyModifiers.Windows, "Win")
+    ];
+
     public override string ToString()
     {
         var parts = new List<string>(5);
-        if (Modifiers.HasFlag(HotkeyModifiers.Control))
+        foreach (var (flag, label) in ModifierLabels)
         {
-            parts.Add("Ctrl");
-        }
-
-        if (Modifiers.HasFlag(HotkeyModifiers.Alt))
-        {
-            parts.Add("Alt");
-        }
-
-        if (Modifiers.HasFlag(HotkeyModifiers.Shift))
-        {
-            parts.Add("Shift");
-        }
-
-        if (Modifiers.HasFlag(HotkeyModifiers.Windows))
-        {
-            parts.Add("Win");
+            if (Modifiers.HasFlag(flag))
+            {
+                parts.Add(label);
+            }
         }
 
         var inputName = InputCode switch

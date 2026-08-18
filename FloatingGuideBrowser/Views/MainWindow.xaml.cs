@@ -1,11 +1,9 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using FloatingGuideBrowser.Models;
@@ -16,40 +14,37 @@ namespace FloatingGuideBrowser.Views;
 public partial class MainWindow : Window
 {
     private readonly SettingsService _settingsService = new();
-    private readonly AppSettings _settings;
+    private readonly HotkeyService _hotkeyService = new();
     private readonly DispatcherTimer _videoStatusTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly AppSettings _settings;
+    private readonly WindowAutoRetractBehavior _autoRetract;
     private VideoController? _videoController;
-    private HotkeyService? _hotkeyService;
     private bool _webViewInitializing;
     private bool _videoStatusUpdating;
     private bool _isFloating;
     private bool _isAutoFloating;
     private bool _suppressAutomaticFloating;
-    private DateTime? _inactivePausedSinceUtc;
-    private bool _isRetracted;
-    private double _expandedWindowLeft;
-    private bool _windowTransitionRunning;
-    private double _windowTransitionTargetLeft;
-    private double _windowTransitionTargetOpacity;
 
     public MainWindow()
     {
-        _settings = _settingsService.Load();
+        var (settings, loadError) = _settingsService.Load();
+        _settings = settings;
         InitializeComponent();
+        _autoRetract = new WindowAutoRetractBehavior(this, _settings, FloatingHeader);
         _videoStatusTimer.Tick += VideoStatusTimer_Tick;
         Activated += Window_Activated;
         Deactivated += Window_Deactivated;
 
         Topmost = _settings.Topmost;
         TopmostCheckBox.IsChecked = Topmost;
-        _settings.SeekSeconds = NormalizeSeekSeconds(_settings.SeekSeconds);
-        _settings.AutoRetractDelaySeconds = NormalizeAutoRetractDelaySeconds(
+        _settings.SeekSeconds = AppDefaults.SeekSecondsRange.Normalize(_settings.SeekSeconds);
+        _settings.AutoRetractDelaySeconds = AppDefaults.AutoRetractDelayRange.Normalize(
             _settings.AutoRetractDelaySeconds);
         WindowService.RestoreBounds(this, _settings);
 
-        if (_settingsService.LastError is not null)
+        if (loadError is not null)
         {
-            StatusText.Text = _settingsService.LastError;
+            StatusText.Text = loadError;
         }
     }
 
@@ -58,7 +53,6 @@ public partial class MainWindow : Window
         WindowService.EnsureVisible(this);
         ApplyFloatingMode(_settings.FloatingMode);
 
-        _hotkeyService = new HotkeyService();
         _hotkeyService.HotkeyPressed += HotkeyService_HotkeyPressed;
         var error = _hotkeyService.Configure(_settings);
         if (error is not null)
@@ -87,11 +81,8 @@ public partial class MainWindow : Window
 
         try
         {
-            var userDataFolder = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                AppDefaults.DataFolderName,
-                "WebView2");
-            var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: userDataFolder);
+            var environment = await CoreWebView2Environment.CreateAsync(
+                userDataFolder: AppPaths.WebView2UserDataFolder);
             await Browser.EnsureCoreWebView2Async(environment);
             var core = Browser.CoreWebView2 ?? throw new InvalidOperationException("WebView2 core was not created.");
 
@@ -132,7 +123,7 @@ public partial class MainWindow : Window
 
     private void CoreWebView2_NavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
-        CancelInactivePauseRetraction();
+        _autoRetract.Cancel();
         AddressBox.Text = e.Uri;
         StatusText.Text = "正在加载…";
         ResetFloatingVideoStatus("正在加载视频…");
@@ -258,10 +249,7 @@ public partial class MainWindow : Window
         {
             Owner = this
         };
-        if (_hotkeyService is not null)
-        {
-            _hotkeyService.IsEnabled = false;
-        }
+        _hotkeyService.IsEnabled = false;
 
         bool settingsAccepted;
         _suppressAutomaticFloating = true;
@@ -272,10 +260,7 @@ public partial class MainWindow : Window
         finally
         {
             _suppressAutomaticFloating = false;
-            if (_hotkeyService is not null)
-            {
-                _hotkeyService.IsEnabled = true;
-            }
+            _hotkeyService.IsEnabled = true;
         }
 
         if (!settingsAccepted)
@@ -284,8 +269,7 @@ public partial class MainWindow : Window
         }
 
         var hotkeys = dialog.Hotkeys;
-        var hotkeysChanged = hotkeys != HotkeyConfiguration.FromSettings(_settings);
-        if (hotkeysChanged && _hotkeyService is not null)
+        if (hotkeys != _settings.Hotkeys)
         {
             var error = _hotkeyService.Configure(hotkeys);
             if (error is not null)
@@ -304,10 +288,10 @@ public partial class MainWindow : Window
         _settings.AutoRetractDelaySeconds = dialog.AutoRetractDelaySeconds;
         if (!_settings.AutoRetractEnabled)
         {
-            CancelInactivePauseRetraction();
+            _autoRetract.Cancel();
         }
 
-        hotkeys.ApplyTo(_settings);
+        _settings.Hotkeys = hotkeys;
         StatusText.Text = "设置已更新，将在退出时保存。";
     }
 
@@ -354,8 +338,7 @@ public partial class MainWindow : Window
         var result = await command(_videoController);
         if (result == VideoCommandResult.Success && resetsInactivePauseCountdown)
         {
-            _inactivePausedSinceUtc = DateTime.UtcNow;
-            RestoreRetractedWindow();
+            _autoRetract.ResetInactivePauseCountdown();
         }
 
         StatusText.Text = result switch
@@ -388,7 +371,7 @@ public partial class MainWindow : Window
     {
         if (!_isAutoFloating)
         {
-            CancelInactivePauseRetraction();
+            _autoRetract.Cancel();
             return;
         }
 
@@ -400,7 +383,7 @@ public partial class MainWindow : Window
     {
         if (!floating)
         {
-            CancelInactivePauseRetraction();
+            _autoRetract.Cancel();
         }
 
         _isFloating = floating;
@@ -452,7 +435,7 @@ public partial class MainWindow : Window
             FloatingRateText.Text = status.HasVideo
                 ? status.PlaybackRate.ToString("0.##", CultureInfo.InvariantCulture) + "x"
                 : string.Empty;
-            UpdateInactivePauseRetraction(status);
+            _autoRetract.Update(status);
         }
         finally
         {
@@ -480,125 +463,6 @@ public partial class MainWindow : Window
             : new GridLength(0);
     }
 
-    private void UpdateInactivePauseRetraction(VideoStatus status)
-    {
-        if (!_settings.AutoRetractEnabled || !status.HasVideo || !status.IsPaused || IsActive)
-        {
-            CancelInactivePauseRetraction();
-            return;
-        }
-
-        var now = DateTime.UtcNow;
-        _inactivePausedSinceUtc ??= now;
-        if (now - _inactivePausedSinceUtc >= TimeSpan.FromSeconds(_settings.AutoRetractDelaySeconds))
-        {
-            RetractWindow();
-        }
-    }
-
-    private void RetractWindow()
-    {
-        if (_isRetracted)
-        {
-            return;
-        }
-
-        if (!_windowTransitionRunning)
-        {
-            _expandedWindowLeft = Left;
-        }
-
-        var workArea = WindowService.GetCurrentWorkArea(this);
-        var windowWidth = ActualWidth;
-        var retractToLeft = Left + (windowWidth / 2) <= workArea.Left + (workArea.Width / 2);
-        var targetLeft = retractToLeft
-            ? workArea.Left - windowWidth + AppDefaults.RetractedVisibleWidth
-            : workArea.Right - AppDefaults.RetractedVisibleWidth;
-        _isRetracted = true;
-        FloatingHeader.IsHitTestVisible = false;
-        AnimateWindowTo(targetLeft, AppDefaults.RetractedWindowOpacity);
-        AppLogger.Log($"Paused inactive window retracted to {(retractToLeft ? "left" : "right")}");
-    }
-
-    private void RestoreRetractedWindow(bool animate = true)
-    {
-        if (!_isRetracted)
-        {
-            return;
-        }
-
-        _isRetracted = false;
-        FloatingHeader.IsHitTestVisible = true;
-        AnimateWindowTo(_expandedWindowLeft, 1, animate);
-        AppLogger.Log("Retracted window restored");
-    }
-
-    private void AnimateWindowTo(double targetLeft, double targetOpacity, bool animate = true)
-    {
-        var startLeft = Left;
-        var startOpacity = Opacity;
-        CancelWindowTransitionAtCurrentValue();
-
-        if (!animate)
-        {
-            Left = targetLeft;
-            Opacity = targetOpacity;
-            return;
-        }
-
-        _windowTransitionRunning = true;
-        _windowTransitionTargetLeft = targetLeft;
-        _windowTransitionTargetOpacity = targetOpacity;
-
-        var duration = TimeSpan.FromSeconds(AppDefaults.WindowTransitionDurationSeconds);
-        var easing = new CubicEase { EasingMode = EasingMode.EaseInOut };
-        var leftAnimation = new DoubleAnimation(startLeft, targetLeft, duration) { EasingFunction = easing };
-        var opacityAnimation = new DoubleAnimation(startOpacity, targetOpacity, duration) { EasingFunction = easing };
-
-        // Both animations share one duration and easing function, so they finish in the same
-        // frame and a single completion handler marks the end of the whole transition.
-        leftAnimation.Completed += (_, _) => CompleteWindowTransition();
-
-        BeginAnimation(LeftProperty, leftAnimation);
-        BeginAnimation(OpacityProperty, opacityAnimation);
-    }
-
-    private void CancelWindowTransitionAtCurrentValue()
-    {
-        // The Left/Opacity getters return the values the running animations currently present,
-        // so committing them as base values before removing the clocks cannot make the native
-        // window jump.
-        EndWindowTransition(Left, Opacity);
-    }
-
-    private void CompleteWindowTransition()
-    {
-        if (!_windowTransitionRunning)
-        {
-            return;
-        }
-
-        // Both animations are holding their end values here, so committing those values before
-        // removing the clocks keeps the rendered position and opacity unchanged.
-        EndWindowTransition(_windowTransitionTargetLeft, _windowTransitionTargetOpacity);
-    }
-
-    private void EndWindowTransition(double left, double opacity)
-    {
-        // Clear the flag before removing the clocks so they cannot trigger a completion commit.
-        _windowTransitionRunning = false;
-        Left = left;
-        Opacity = opacity;
-        BeginAnimation(LeftProperty, null);
-        BeginAnimation(OpacityProperty, null);
-    }
-
-    private void CancelInactivePauseRetraction()
-    {
-        _inactivePausedSinceUtc = null;
-        RestoreRetractedWindow();
-    }
-
     private static string FormatVideoTime(double seconds, bool unknownWhenZero = false)
     {
         if (!double.IsFinite(seconds) || seconds < 0 || (unknownWhenZero && seconds <= 0))
@@ -618,7 +482,7 @@ public partial class MainWindow : Window
             sender is DependencyObject header &&
             !HasInteractiveAncestor(e.OriginalSource as DependencyObject, header))
         {
-            CancelWindowTransitionAtCurrentValue();
+            _autoRetract.CancelTransitionAtCurrentValue();
             DragMove();
         }
     }
@@ -666,8 +530,8 @@ public partial class MainWindow : Window
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
         _videoStatusTimer.Stop();
-        RestoreRetractedWindow(animate: false);
-        CompleteWindowTransition();
+        _autoRetract.Restore(animate: false);
+        _autoRetract.CommitRunningTransition();
         WindowService.CaptureBounds(this, _settings);
         if (Browser.Source is { IsAbsoluteUri: true } currentUri && IsHttpUrl(currentUri.AbsoluteUri))
         {
@@ -675,11 +539,12 @@ public partial class MainWindow : Window
         }
 
         Browser.Dispose();
-        _hotkeyService?.Dispose();
-        if (!_settingsService.Save(_settings))
+        _hotkeyService.Dispose();
+        var saveError = _settingsService.Save(_settings);
+        if (saveError is not null)
         {
             MessageBox.Show(
-                _settingsService.LastError ?? "设置保存失败。",
+                saveError,
                 "无法保存设置",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
@@ -691,17 +556,4 @@ public partial class MainWindow : Window
     private static bool IsHttpUrl(string? value) =>
         Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
         (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
-
-    private static double NormalizeSeekSeconds(double value) =>
-        double.IsFinite(value) &&
-        value is >= AppDefaults.MinimumSeekSeconds and <= AppDefaults.MaximumSeekSeconds
-            ? value
-            : AppDefaults.SeekSeconds;
-
-    private static double NormalizeAutoRetractDelaySeconds(double value) =>
-        double.IsFinite(value) &&
-        value is >= AppDefaults.MinimumAutoRetractDelaySeconds and <= AppDefaults.MaximumAutoRetractDelaySeconds
-            ? value
-            : AppDefaults.AutoRetractDelaySeconds;
-
 }
