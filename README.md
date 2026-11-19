@@ -1,6 +1,6 @@
 # Floating Guide Browser
 
-一个面向 Windows 10/11 的轻量悬浮攻略浏览器。它使用 WebView2 打开 Bilibili，在游戏保持前台时仍可通过全局快捷键控制网页中的 HTML5 视频。
+面向 Windows 10/11 的轻量悬浮浏览器。在游戏保持前台时仍可通过全局快捷键控制网页中的 HTML5 视频，可用于跟攻略视频。
 
 ## 功能
 
@@ -24,20 +24,6 @@
 - [Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
 - 管理员权限（用于在高完整性游戏或启动器位于前台时接收快捷键）
 
-## 构建与运行
-
-```powershell
-dotnet restore FloatingGuideBrowser.sln
-dotnet build FloatingGuideBrowser.sln -c Release
-dotnet run --project FloatingGuideBrowser/FloatingGuideBrowser.csproj
-```
-
-发布 framework-dependent x64 版本：
-
-```powershell
-dotnet publish FloatingGuideBrowser/FloatingGuideBrowser.csproj -c Release -r win-x64 --self-contained false
-```
-
 ## 使用
 
 1. 在普通模式中输入 Bilibili 视频地址并登录。
@@ -50,19 +36,6 @@ dotnet publish FloatingGuideBrowser/FloatingGuideBrowser.csproj -c Release -r wi
 “设置”中也可以关闭暂停后的自动收起功能，或修改触发前的等待秒数（1～300 秒）。
 
 快捷键监听不会拦截系统或其他程序处理按键，因此应避免使用 `Alt+F4`、`Win+L` 等 Windows 已占用的组合。
-
-## 打包与分发
-
-生成依赖 .NET 运行时的 x64 发布目录：
-
-```powershell
-dotnet publish FloatingGuideBrowser/FloatingGuideBrowser.csproj -c Release -r win-x64 --self-contained false -o publish
-Compress-Archive -Path publish/* -DestinationPath FloatingGuideBrowser-win-x64.zip -Force
-```
-
-将生成的 ZIP 发给其他人。对方需要完整解压后运行 `FloatingGuideBrowser.exe`，不能只复制 EXE；同时需要安装 .NET 8 Desktop Runtime x64 和 Microsoft Edge WebView2 Evergreen Runtime。首次启动会请求管理员权限，这是全局快捷键在管理员程序位于前台时继续生效所必需的。
-
-如果希望对方不必安装 .NET 8 Desktop Runtime，可将上述发布命令改为 `--self-contained true`。自包含包体积会明显增大，WebView2 Runtime 仍需安装或由 Windows/Edge 提供。
 
 ## 数据位置
 

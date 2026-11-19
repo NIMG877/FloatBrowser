@@ -4,4 +4,7 @@
 *.user
 *.suo
 *.log
+*.zip
 publish/
+docs/
+.agents/
